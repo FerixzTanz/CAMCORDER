@@ -43,6 +43,8 @@ public final class CameraAvailabilityWatch {
 
     private static CameraManager.AvailabilityCallback callback;
     private static Context appContext;
+    /** 查相机列表用（{@link #listed}）。{@link #start} 成功注册之后才有。 */
+    private static volatile CameraManager cameraManager;
 
     private CameraAvailabilityWatch() {
     }
@@ -98,7 +100,9 @@ public final class CameraAvailabilityWatch {
             // 容器里这条 binder 走不通的话，报告里会显示「没收到过」，不影响别的
             AppLog.w(TAG, "registerAvailabilityCallback failed: " + e);
             callback = null;
+            return;
         }
+        cameraManager = cm;
     }
 
     private static void changed(String cameraId, boolean available) {
@@ -107,6 +111,8 @@ public final class CameraAvailabilityWatch {
             return;
         }
         boolean ours = weHoldOrOpen(cameraId);
+        // 不是我们的「被占用」当场查一下相机列表：列表里没有它，就不是别的程序拿了（取自 dts88 4.7.1-alpha）
+        boolean vanished = !available && !ours && !listed(cameraId);
         SINCE.put(cameraId, SystemClock.elapsedRealtime());
         OURS.put(cameraId, ours);
         // 别的程序拿走了相机：争用日志记一行；重开的节奏和接回由 CameraTaken 管
@@ -119,7 +125,7 @@ public final class CameraAvailabilityWatch {
                 manager.liftStoppedRescue(cameraId);
             }
         } else if (!ours) {
-            CameraContention.othersTook(cameraId);
+            CameraContention.othersTook(cameraId, vanished);
             CameraTaken.othersTook(cameraId, appContext);
         }
         if (available) {
@@ -129,8 +135,38 @@ public final class CameraAvailabilityWatch {
                     + (ours ? "（我们开着：真放掉了还是乱报，看之后两秒有没有画面）" : ""));
         } else {
             BlackBox.noteImportant("相机服务: " + cameraId + " 被占用"
-                    + (ours ? "（我们开着）" : "（不是我们：别的程序，或相机服务里没清掉的占用）")
+                    + (ours ? "（我们开着）"
+                    : vanished ? "（不是我们：它从相机列表消失了）"
+                    : "（不是我们：别的程序，或相机服务里没清掉的占用）")
                     + (before == null ? "（初始状态）" : ""));
+        }
+    }
+
+    /**
+     * 这一路此刻在不在相机列表里（{@code CameraManager.getCameraIdList}）：读的是进程里的缓存，不开相机，和注册回调一样只是问。
+     *
+     * <p>相机服务对「被别的程序打开」和「从相机服务里没了」（NOT_PRESENT：断电、被系统收走）发的是同一声
+     * {@code onCameraUnavailable}。没了的那一路先从缓存里拿掉、再发这一声（AOSP 12 {@code CameraManagerGlobal.onStatusChangedLocked}），
+     * 所以收到时查一下就分得开：列表里没有它 = 从相机列表消失了。离车后约 98 秒后座舱相机 1 用不了，多半就是这种
+     * （dts88 Lab 10-30：那一刻它从列表里消失，新起的进程也看不到），黑匣子以前一律写成「别的程序拿了」。</p>
+     *
+     * <p>还没开始听、或者查不成的，当它在：照旧的说法。只影响黑匣子和争用日志的说法，重开的节奏（{@link CameraTaken}）不变。</p>
+     */
+    static boolean listed(String cameraId) {
+        CameraManager cm = cameraManager;
+        if (cm == null || cameraId == null) {
+            return true;
+        }
+        try {
+            for (String id : cm.getCameraIdList()) {
+                if (cameraId.equals(id)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            AppLog.w(TAG, "getCameraIdList failed: " + e);
+            return true;
         }
     }
 

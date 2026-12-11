@@ -8,6 +8,7 @@ import com.kooo.evcam.MainActivity;
 import com.kooo.evcam.blackbox.BlackBox;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -20,6 +21,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>要回答的问题：车机的座舱画面拿相机 1 时，我们的相机 2 是不是紧跟着被断开（两路在相机服务里冲突）；
  * 我们重开相机 2 之后，相机 1 是不是马上空出来（我们把原厂画面顶掉了）；
  * 以及这两件事跟主界面在不在前台有没有关系。</p>
+ *
+ * <p>一路不可用、不是我们时，那一刻查一下相机列表（{@link CameraAvailabilityWatch#listed}），列表里没有它就写「从相机列表消失」、
+ * 回来时写「回到相机列表」，不写成别的程序拿了 —— 安卓对两种发的是同一声，离车后约 98 秒后座舱那一下多半是断电或被系统锁住
+ * （取自 dts88 4.7.1-alpha）。</p>
  */
 public final class CameraContention {
 
@@ -27,6 +32,8 @@ public final class CameraContention {
     private static final long LINK_MS = 5_000L;
 
     private static final Map<String, Long> OTHERS_TOOK_AT = new ConcurrentHashMap<>();
+    /** 表上那几路里，不可用的那一刻已经不在相机列表里的。只影响这里的说法。 */
+    private static final Set<String> VANISHED = ConcurrentHashMap.newKeySet();
     private static volatile String lastOthersId = "";
     private static volatile long lastOthersAt;
     private static volatile String lastOurOpenId = "";
@@ -35,13 +42,24 @@ public final class CameraContention {
     private CameraContention() {
     }
 
-    /** 相机服务报：别的程序拿了这一路。 */
-    static void othersTook(String cameraId) {
+    /**
+     * 相机服务报：这一路不可用，不是我们开的。
+     *
+     * @param vanished 那一刻它已经不在相机列表里（{@link CameraAvailabilityWatch#listed}）：不是别的程序拿了
+     */
+    static void othersTook(String cameraId, boolean vanished) {
         long now = SystemClock.elapsedRealtime();
         OTHERS_TOOK_AT.put(cameraId, now);
+        if (vanished) {
+            VANISHED.add(cameraId);
+        } else {
+            VANISHED.remove(cameraId);
+        }
         lastOthersId = cameraId;
         lastOthersAt = now;
-        BlackBox.noteImportant("争用：别的程序拿了相机 " + cameraId + "；我们此刻 " + describeUs());
+        BlackBox.noteImportant(vanished
+                ? "争用：相机 " + cameraId + " 从相机列表消失了（不是别的程序拿了）；我们此刻 " + describeUs()
+                : "争用：别的程序拿了相机 " + cameraId + "；我们此刻 " + describeUs());
     }
 
     /** 相机服务报：这一路空出来了。 */
@@ -51,6 +69,10 @@ public final class CameraContention {
             return;
         }
         long now = SystemClock.elapsedRealtime();
+        if (VANISHED.remove(cameraId)) {
+            BlackBox.noteImportant("争用：相机 " + cameraId + " 回到相机列表，消失了 " + (now - took) + " ms");
+            return;
+        }
         long sinceOurOpen = lastOurOpenAt == 0 ? -1 : now - lastOurOpenAt;
         BlackBox.noteImportant("争用：相机 " + cameraId + " 空出来了，别的程序拿了 " + (now - took) + " ms"
                 + (sinceOurOpen >= 0 && sinceOurOpen < LINK_MS

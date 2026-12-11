@@ -71,4 +71,35 @@ public class BlackBoxTest {
         assertEquals("plain", BlackBox.shortAction("plain"));
         assertEquals("null", BlackBox.shortAction(null));
     }
+
+    // ---------------------------------------------------------------- U 盘那一份（取自 dts88 4.7.0-alpha）
+
+    /** 报告里已经列出的第一条记录，是 U 盘那一份里「更早」的分界。 */
+    @Test
+    public void usbCopyKeepsOnlyWhatIsOlderThanTheReport() {
+        String usb = "09-19 08:00:00  进程启动\n" + LOG;
+        assertEquals("09-19 08:00:00  进程启动\n", BlackBox.olderPart(usb, LOG));
+    }
+
+    @Test
+    public void nothingOlderWhenTheReportStartsWhereTheUsbCopyStarts() {
+        assertEquals("", BlackBox.olderPart(LOG, LOG));
+    }
+
+    /** 报告前面的「…」说明不算记录；对不上时是 null，不能把整段 U 盘那份当成「更早」。 */
+    @Test
+    public void ignoresTheCutNoteAndNeverGuesses() {
+        String shown = "…（前面还有 3 行没列出）\n" + LOG;
+        assertEquals("09-20 10:00:00  进程启动", BlackBox.firstRecord(shown));
+        assertEquals(null, BlackBox.olderPart("09-18 00:00:00  别的\n", shown));
+        assertEquals(null, BlackBox.firstRecord(""));
+        assertEquals(null, BlackBox.olderPart(LOG, ""));
+    }
+
+    /** 只认整行：第一条恰好是 U 盘那一份某一行的后半截时，不算对上。 */
+    @Test
+    public void matchesWholeLinesOnly() {
+        String usb = "X 09-20 10:00:00  进程启动\n09-20 10:02:00  心跳\n";
+        assertEquals(null, BlackBox.olderPart(usb, "09-20 10:00:00  进程启动\n"));
+    }
 }

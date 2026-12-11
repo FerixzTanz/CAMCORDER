@@ -343,6 +343,27 @@ public class StorageHelper {
                 LOG_DIR_NAME, Environment.DIRECTORY_DOWNLOADS);
     }
 
+    /** 这个盘上放日志的文件夹（导出的诊断报告、黑匣子那一份），和 {@link #getLogDir} 同一个位置。 */
+    public static File logDirOn(File root) {
+        return new File(new File(root, Environment.DIRECTORY_DOWNLOADS), LOG_DIR_NAME);
+    }
+
+    /**
+     * U 盘上放日志的文件夹（{@link #logDirOn}）：存储位置是 U 盘、盘此刻在、文件夹建得起来才有，否则 null。不记日志（黑匣子每一行都来问）。
+     * 黑匣子在这里另存一份，App Lab 丢了、应用重装以后还在（取自 dts88 4.7.0-alpha）。
+     */
+    public static File usbLogDir(Context context) {
+        if (context == null || !new AppConfig(context).isUsingExternalSdCard()) {
+            return null;
+        }
+        File root = getExternalSdCardRoot(context);
+        if (root == null) {
+            return null;
+        }
+        File dir = logDirOn(root);
+        return dir.isDirectory() || dir.mkdirs() ? dir : null;
+    }
+
     /**
      * 根据 AppConfig 配置获取视频存储目录
      * @param context 上下文
